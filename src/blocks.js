@@ -3,9 +3,12 @@ import { mulberry32, hexToRgb, clamp } from './util.js';
 
 export const TILE = 16;
 const ATLAS_COLS = 16, ATLAS_ROWS = 8;
-export const atlasCanvas = document.createElement('canvas');
-atlasCanvas.width = ATLAS_COLS * TILE; atlasCanvas.height = ATLAS_ROWS * TILE;
-const actx = atlasCanvas.getContext('2d');
+export const ATLAS = { cols: ATLAS_COLS, rows: ATLAS_ROWS };
+// Em Web Workers (e em testes Node) não há DOM: só os dados dos blocos/tiles são necessários lá.
+const HAS_DOM = typeof document !== 'undefined';
+export const atlasCanvas = HAS_DOM ? document.createElement('canvas') : null;
+if (atlasCanvas) { atlasCanvas.width = ATLAS_COLS * TILE; atlasCanvas.height = ATLAS_ROWS * TILE; }
+const actx = atlasCanvas ? atlasCanvas.getContext('2d') : null;
 const tiles = {}; // nome -> índice
 const tileData = []; // índice -> Uint8ClampedArray (16*16*4)
 const tileAvg = []; // cor média
@@ -42,8 +45,7 @@ function tex(name, fn) {
   const p = new Painter(idx * 7919 + 13);
   fn(p);
   tiles[name] = idx; tileData[idx] = p.d;
-  const img = new ImageData(p.d, TILE, TILE);
-  actx.putImageData(img, (idx % ATLAS_COLS) * TILE, Math.floor(idx / ATLAS_COLS) * TILE);
+  if (actx) actx.putImageData(new ImageData(p.d, TILE, TILE), (idx % ATLAS_COLS) * TILE, Math.floor(idx / ATLAS_COLS) * TILE);
   let r = 0, g = 0, b = 0, n = 0;
   for (let i = 0; i < p.d.length; i += 4) if (p.d[i + 3] > 128) { r += p.d[i]; g += p.d[i + 1]; b += p.d[i + 2]; n++; }
   tileAvg[idx] = n ? [r / n, g / n, b / n] : [128, 128, 128];
@@ -330,12 +332,15 @@ block('slab_stone', 'Laje de Pedra', { tex: 'stonebrick', shape: [0, 0, 0, 16, 8
 export const BLOCK_COUNT = BLOCKS.length;
 // Tabelas rápidas para o mesher / física
 export const IS_OPAQUE = new Uint8Array(256), IS_SOLID = new Uint8Array(256), LIGHT_EMIT = new Uint8Array(256), IS_TRANSPARENT_LIGHT = new Uint8Array(256);
+// atenuação extra da luz ao atravessar o bloco (água, folhas e teias filtram a luz)
+export const LIGHT_ATTEN = new Uint8Array(256);
 for (const b of BLOCKS) {
   IS_OPAQUE[b.id] = b.opaque ? 1 : 0;
   IS_SOLID[b.id] = b.solid ? 1 : 0;
   LIGHT_EMIT[b.id] = b.light;
   IS_TRANSPARENT_LIGHT[b.id] = b.opaque ? 0 : 1;
 }
+for (const k of ['water', 'leaves_oak', 'leaves_pine', 'leaves_birch', 'cobweb']) LIGHT_ATTEN[B[k]] = 1;
 
 // ---------- ícones isométricos ----------
 const iconCache = {};

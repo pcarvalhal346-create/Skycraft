@@ -2,8 +2,12 @@
 import { Simplex, mulberry32, hashInt, clamp, lerp, smooth } from './util.js';
 import { B, BLOCKS } from './blocks.js';
 
-export const CH = 16, WH = 128, SEA = 46, REG = 96;
-export const idx = (x, y, z) => x | (z << 4) | (y << 8);
+import { CH, CM, CA, WH, SEA, idx } from './engine/config.js';
+export { CH, WH, SEA, idx };
+export const REG = 96;
+// O gerador decide minérios, decoração e árvores em "células" fixas de 16x16 (independentes do tamanho do
+// chunk): assim o mesmo seed produz exatamente o mesmo mundo com chunks de 16 ou 32 e os saves continuam válidos.
+const CELL = 16;
 
 export const BIOMES = [
   { name: 'Oceano', grass: [70, 150, 90] },
@@ -86,12 +90,11 @@ export class WorldGen {
   // ---------- geração de chunk ----------
   generate(chunk) {
     const { cx, cz } = chunk; const bl = chunk.blocks; const x0 = cx * CH, z0 = cz * CH;
-    const heights = new Int16Array(256); const biomes = chunk.biomes;
-    const rng = mulberry32(hashInt(cx, cz, this.seed));
+    const heights = new Int16Array(CA); const biomes = chunk.biomes;
     for (let lz = 0; lz < CH; lz++) for (let lx = 0; lx < CH; lx++) {
       const wx = x0 + lx, wz = z0 + lz;
       const s = this.surface(wx, wz); const h = clamp(s.h, 2, WH - 2);
-      heights[lx + lz * 16] = h; biomes[lx + lz * 16] = s.biome;
+      heights[lx + lz * CH] = h; biomes[lx + lz * CH] = s.biome;
       const bio = s.biome;
       const depthDirt = 3 + ((hashInt(wx, wz, 5) & 3) >> 1);
       for (let y = 0; y <= h; y++) {
@@ -123,8 +126,13 @@ export class WorldGen {
       if (bio === BI.ASH && this.n3.noise2(wx / 9 + 50, wz / 9) > 0.7) bl[idx(lx, h, lz)] = B.obsidian;
     }
     this.carveCaves(chunk, heights);
-    this.ores(chunk, rng, heights);
-    this.decorate(chunk, rng, heights);
+    // minérios + decoração por célula de 16, com o mesmo gerador aleatório sequencial por célula
+    for (let gz = z0; gz < z0 + CH; gz += CELL) for (let gx = x0; gx < x0 + CH; gx += CELL) {
+      const rng = mulberry32(hashInt(gx >> 4, gz >> 4, this.seed));
+      const cell = { lx0: gx - x0, lz0: gz - z0 };
+      this.ores(chunk, rng, cell);
+      this.decorate(chunk, rng, heights, cell);
+    }
     this.trees(chunk);
     this.structures(chunk);
     chunk.heights = heights;
@@ -132,7 +140,7 @@ export class WorldGen {
 
   carveCaves(chunk, heights) {
     const bl = chunk.blocks; const x0 = chunk.cx * CH, z0 = chunk.cz * CH; const c = this.cave;
-    const SX = 5, SY = WH / 4 + 1; const grid = new Float32Array(SX * SX * SY);
+    const SX = (CH >> 2) + 1, SY = WH / 4 + 1; const grid = new Float32Array(SX * SX * SY);
     for (let gx = 0; gx < SX; gx++) for (let gz = 0; gz < SX; gz++) for (let gy = 0; gy < SY; gy++) {
       const x = x0 + gx * 4, y = gy * 4, z = z0 + gz * 4;
       const a = c.noise3(x / 42, y / 26, z / 42), b = c.noise3(x / 42 + 300, y / 26 + 10, z / 42 - 300);
@@ -140,8 +148,8 @@ export class WorldGen {
       const ch = y < 44 ? 0.62 - c.noise3(x / 75 - 100, y / 34, z / 75 + 100) : 1;
       grid[(gx * SX + gz) * SY + gy] = Math.min(spag * 40, ch * 3);
     }
-    for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
-      const h = heights[lx + lz * 16]; const gx = lx >> 2, gz = lz >> 2, fx = (lx & 3) / 4, fz = (lz & 3) / 4;
+    for (let lx = 0; lx < CH; lx++) for (let lz = 0; lz < CH; lz++) {
+      const h = heights[lx + lz * CH]; const gx = lx >> 2, gz = lz >> 2, fx = (lx & 3) / 4, fz = (lz & 3) / 4;
       const maxY = h < SEA + 2 ? h - 6 : h;
       for (let y = 4; y <= maxY; y++) {
         const gy = y >> 2, fy = (y & 3) / 4;
@@ -157,19 +165,19 @@ export class WorldGen {
     }
   }
 
-  ores(chunk, rng, heights) {
-    const bl = chunk.blocks;
+  ores(chunk, rng, cell) {
+    const bl = chunk.blocks; const { lx0, lz0 } = cell;
     const vein = (id, n, ymin, ymax, size, repl = B.stone) => {
       for (let i = 0; i < n; i++) {
         let x = Math.floor(rng() * 16), z = Math.floor(rng() * 16), y = ymin + Math.floor(rng() * (ymax - ymin));
         const s = size[0] + Math.floor(rng() * (size[1] - size[0] + 1));
         for (let k = 0; k < s; k++) {
-          if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < WH) { const j = idx(x, y, z); if (bl[j] === repl || (repl === B.stone && bl[j] === B.basalt)) bl[j] = id; }
+          if (x >= 0 && x < 16 && z >= 0 && z < 16 && y > 0 && y < WH) { const j = idx(lx0 + x, y, lz0 + z); if (bl[j] === repl || (repl === B.stone && bl[j] === B.basalt)) bl[j] = id; }
           const r = rng(); if (r < 0.33) x += rng() < 0.5 ? 1 : -1; else if (r < 0.66) z += rng() < 0.5 ? 1 : -1; else y += rng() < 0.5 ? 1 : -1;
         }
       }
     };
-    const bio = chunk.biomes[8 + 8 * 16];
+    const bio = chunk.biomes[lx0 + 8 + (lz0 + 8) * CH];
     vein(B.coal_ore, 16, 5, 100, [5, 12]);
     vein(B.iron_ore, 11, 5, 64, [4, 8]);
     vein(B.silver_ore, 4, 5, 40, [3, 6]);
@@ -182,13 +190,13 @@ export class WorldGen {
     if (bio === BI.ASH) vein(B.obsidian, 4, 8, 50, [4, 8]);
   }
 
-  decorate(chunk, rng, heights) {
+  decorate(chunk, rng, heights, cell) {
     const bl = chunk.blocks; const x0 = chunk.cx * CH, z0 = chunk.cz * CH;
-    for (let lx = 0; lx < 16; lx++) for (let lz = 0; lz < 16; lz++) {
-      const h = heights[lx + lz * 16]; if (h >= WH - 2) continue;
+    for (let lx = cell.lx0; lx < cell.lx0 + 16; lx++) for (let lz = cell.lz0; lz < cell.lz0 + 16; lz++) {
+      const h = heights[lx + lz * CH]; if (h >= WH - 2) continue;
       const top = bl[idx(lx, h, lz)], above = bl[idx(lx, h + 1, lz)];
       if (above !== B.air) continue;
-      const bio = chunk.biomes[lx + lz * 16]; const r = rng(); const wx = x0 + lx, wz = z0 + lz;
+      const bio = chunk.biomes[lx + lz * CH]; const r = rng(); const wx = x0 + lx, wz = z0 + lz;
       if (Math.hypot(wx, wz) < 40) { if (top === B.grass && r < 0.05) bl[idx(lx, h + 1, lz)] = B.tallgrass; continue; }
       let p = B.air;
       if (top === B.grass) {
@@ -210,12 +218,14 @@ export class WorldGen {
   trees(chunk) {
     const x0 = chunk.cx * CH, z0 = chunk.cz * CH;
     const set = (x, y, z, id, onlyAir) => {
-      const lx = x - x0, lz = z - z0; if (lx < 0 || lx > 15 || lz < 0 || lz > 15 || y < 1 || y >= WH) return;
+      const lx = x - x0, lz = z - z0; if (lx < 0 || lx > CM || lz < 0 || lz > CM || y < 1 || y >= WH) return;
       const i = idx(lx, y, lz); const cur = chunk.blocks[i];
       if (onlyAir) { if (cur === B.air || cur === B.tallgrass) chunk.blocks[i] = id; }
       else if (cur !== B.bedrock) chunk.blocks[i] = id;
     };
-    for (let ncx = chunk.cx - 1; ncx <= chunk.cx + 1; ncx++) for (let ncz = chunk.cz - 1; ncz <= chunk.cz + 1; ncz++) {
+    // células de árvore (16x16) cujas copas podem alcançar este chunk (tronco a 1..14 da borda, copa até ±3)
+    const c0x = (x0 - 16) >> 4, c1x = (x0 + CH + 15) >> 4, c0z = (z0 - 16) >> 4, c1z = (z0 + CH + 15) >> 4;
+    for (let ncx = c0x; ncx <= c1x; ncx++) for (let ncz = c0z; ncz <= c1z; ncz++) {
       const rng = mulberry32(hashInt(ncx, ncz, this.seed, 4242));
       const center = this.surface(ncx * 16 + 8, ncz * 16 + 8);
       const dens = [0, 0, 0.6, 7, 6, 0.5, 0.25, 2.2, 1.2][center.biome];
@@ -326,10 +336,10 @@ export class WorldGen {
   }
 
   structures(chunk) {
-    const x0 = chunk.cx * CH, z0 = chunk.cz * CH, x1 = x0 + 15, z1 = z0 + 15;
+    const x0 = chunk.cx * CH, z0 = chunk.cz * CH, x1 = x0 + CM, z1 = z0 + CM;
     const b = new Builder(chunk);
     if (x1 >= -40 && x0 <= 40 && z1 >= -40 && z0 <= 40) buildVillage(b, this.VY);
-    for (const d of this.dungeonsAround(x0 + 8, z0 + 8, 1)) {
+    for (const d of this.dungeonsAround(x0 + (CH >> 1), z0 + (CH >> 1), 1)) {
       if (d.bbox.x1 < x0 || d.bbox.x0 > x1 || d.bbox.z1 < z0 || d.bbox.z0 > z1) continue;
       buildDungeon(b, d);
     }
@@ -339,12 +349,12 @@ export class WorldGen {
 // Escritor de blocos recortado ao chunk
 export class Builder {
   constructor(chunk) { this.c = chunk; this.x0 = chunk.cx * CH; this.z0 = chunk.cz * CH; }
-  in(x, y, z) { const lx = x - this.x0, lz = z - this.z0; return lx >= 0 && lx < 16 && lz >= 0 && lz < 16 && y > 0 && y < WH; }
+  in(x, y, z) { const lx = x - this.x0, lz = z - this.z0; return lx >= 0 && lx < CH && lz >= 0 && lz < CH && y > 0 && y < WH; }
   set(x, y, z, id) { if (this.in(x, y, z)) this.c.blocks[idx(x - this.x0, y, z - this.z0)] = id; }
   get(x, y, z) { return this.in(x, y, z) ? this.c.blocks[idx(x - this.x0, y, z - this.z0)] : -1; }
   fill(ax, ay, az, bx, by, bz, id, cond) {
-    const X0 = Math.max(Math.min(ax, bx), this.x0), X1 = Math.min(Math.max(ax, bx), this.x0 + 15);
-    const Z0 = Math.max(Math.min(az, bz), this.z0), Z1 = Math.min(Math.max(az, bz), this.z0 + 15);
+    const X0 = Math.max(Math.min(ax, bx), this.x0), X1 = Math.min(Math.max(ax, bx), this.x0 + CM);
+    const Z0 = Math.max(Math.min(az, bz), this.z0), Z1 = Math.min(Math.max(az, bz), this.z0 + CM);
     const Y0 = Math.max(Math.min(ay, by), 1), Y1 = Math.min(Math.max(ay, by), WH - 1);
     for (let x = X0; x <= X1; x++) for (let z = Z0; z <= Z1; z++) for (let y = Y0; y <= Y1; y++) {
       const i = idx(x - this.x0, y, z - this.z0);

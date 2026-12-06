@@ -78,7 +78,13 @@ index.html, style.css      interface
 vendor/three.module.min.js three.js r170 (licença MIT em vendor/THREE_LICENSE)
 src/main.js                laço principal, renderizador, entrada, salvar e carregar
 src/worldgen.js            geração de terreno, biomas, cavernas, árvores, vila e masmorras
-src/world.js               chunks, iluminação, malhas e raycast de blocos
+src/world.js               mundo: chunks, pipeline de carregamento, malhas por secção, raycast, mapa
+src/engine/config.js       tamanho do chunk (16/32), altura, secções, índice linear
+src/engine/lightcore.js    luz local (worker), fusão de bordas e luz incremental
+src/engine/mesher.js       greedy meshing por secção (sem three.js, corre no worker)
+src/engine/chunkworker.js  Web Worker: geração + luz local + malhas
+src/engine/workerpool.js   pool de workers com reserva síncrona
+tests/                     testes unitários (node --test) e teste E2E (Playwright)
 src/blocks.js / items.js   blocos, texturas procedurais, itens, raridades, encantamentos, magias
 src/player.js              jogador, mineração, combate, magia e item na mão
 src/entities.js            criaturas, IA, chefes, projéteis, partículas
@@ -86,6 +92,37 @@ src/rpg.js                 habilidades, talentos, níveis, lar, missões
 src/crafting.js            receitas
 src/ui.js                  HUD e telas
 src/sky.js / audio.js      céu, dia e noite, áudio
+```
+
+## Motor voxel
+
+- **Chunks configuráveis:** 16×16 ou 32×32 (×128 de altura). A opção está em Pausa → Tamanho do chunk, ou na URL com `?chunk=32`.
+  - O gerador decide minérios, decoração e árvores em células fixas de 16, por isso o mundo é idêntico com os dois tamanhos.
+  - Os saves guardam o tamanho do chunk e as edições são convertidas ao carregar.
+- **TypedArrays em todo o pipeline:** `Uint8Array` para blocos, luz (céu e bloco em nibbles) e biomas. Os buffers dos vértices também são TypedArrays, transferidos do Worker sem cópia.
+- **Web Workers:** a geração, a luz local e o greedy meshing correm em Workers.
+  - Número de Workers: núcleos − 1, no máximo 4 (2 em telemóveis).
+  - Se os Workers de módulo não estiverem disponíveis, o mesmo código corre na thread principal dentro de um orçamento de tempo por frame. Também se pode forçar com `?workers=0`.
+- **Secções de 16 de altura:** cada secção tem uma malha por material.
+  - Os materiais são opaco, cutout (folhas, vidro, plantas, com alpha-test) e água (transparente, sem escrita de profundidade).
+  - Secções vazias não geram malha.
+  - O bounding sphere é calculado à medida para o frustum culling do three.js.
+- **Só faces visíveis + greedy meshing:** junta faces coplanares com o mesmo bloco e tint quando o padrão de luz e AO é igual e constante na direção da fusão. A luz suave e o AO ficam exatamente iguais.
+  - O atlas repete os tiles no shader com `fract()`.
+  - Cada vértice ocupa 18 bytes: `Uint16` para posição e UV, `Uint8` para luz e tint.
+- **Atualiza só o que muda:**
+  - A luz é atualizada de forma incremental, com BFS de remoção e repropagação.
+  - Só as secções cuja geometria ou luz mudou são marcadas para refazer.
+  - A secção do bloco editado é refeita na hora; as que só mudaram de luz vão para os Workers.
+- **Libertação de recursos:** geometrias são descartadas (`dispose`) quando substituídas e quando os chunks saem do alcance. `World.dispose()` liberta malhas, materiais, a textura do atlas e termina os Workers.
+- **Mobile:** resolução interna 1x, distância de renderização 4 por omissão, menos Workers e vértices compactos.
+- **F3** mostra chunks, secções, quads, draw calls, triângulos, geometrias na GPU e o custo da última edição.
+
+## Testes
+
+```bash
+npm test               # node --test: gerador, luz incremental vs referência global, greedy mesher
+npm run test:e2e       # Playwright + Chromium: workers, sem workers, chunks de 32, perfil mobile
 ```
 
 ## Referências usadas para fidelidade de mecânicas

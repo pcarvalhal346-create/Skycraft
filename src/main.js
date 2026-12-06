@@ -1,7 +1,7 @@
 // Inicialização, laço principal, entrada, salvamento e menus.
 import * as THREE from '../vendor/three.module.min.js';
 import { G, Events } from './game.js';
-import { World, terrainUniforms, getMaterials } from './world.js';
+import { World, terrainUniforms, getMaterials, CH } from './world.js';
 import { Sky, DAY_SECONDS } from './sky.js';
 import { Player, updateBolt } from './player.js';
 import { EntityManager } from './entities.js';
@@ -58,7 +58,9 @@ function onKey(e) {
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.autoClear = false;
+// em telemóveis a resolução interna fica em 1x (os píxeis do jogo são grandes; poupa fill-rate e bateria)
+renderer.setPixelRatio(Math.min(devicePixelRatio, G.mobile ? 1 : 1.5)); renderer.autoClear = false;
+renderer.info.autoReset = false;
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(G.settings.fov, 1, 0.08, 1200); camera.rotation.order = 'YXZ';
 G.renderer = renderer; G.scene = scene; G.camera = camera;
@@ -113,6 +115,7 @@ function startGame(save, seed) {
   const load = document.getElementById('loading'); load.classList.remove('hidden');
   G.audio.init();
   setTimeout(() => {
+    if (G.world) G.world.dispose();
     G.world = new World(save ? save.seed : seed, save ? save.world : null); scene.add(G.world.group);
     crack = crackMesh();
     G.sky = new Sky(scene);
@@ -129,10 +132,9 @@ function startGame(save, seed) {
     let frames = 0;
     const pre = () => {
       const p = G.player.pos; G.world.update(p.x, p.z, 40); frames++;
-      const c = G.world.getChunk(Math.floor(p.x / 16), Math.floor(p.z / 16));
-      const total = (2 * G.settings.renderDist + 1) ** 2; const pct = Math.min(99, Math.round((G.world.chunks.size / total) * 60 + frames));
+      const pct = Math.min(99, Math.round(G.world.progress() * 90 + Math.min(frames, 10)));
       document.getElementById('loadPct').textContent = pct + '%';
-      if (c && c.meshes.length && frames > 25) {
+      if (G.world.ready(p.x, p.z) && frames > 10) {
         load.classList.add('hidden'); G.started = true; G.paused = false;
         if (!save) { G.player.pos.y = G.world.topY(0, 4) + 1.05; }
         G.player.fallStart = G.player.pos.y; input.endFrame();
@@ -189,6 +191,7 @@ function loop(now) {
   G.sky.update(dt, camera, P.underwater);
   document.getElementById('underwater').style.opacity = P.underwater ? 1 : 0;
   // render
+  renderer.info.reset(); // estatísticas do frame inteiro (mundo + mão), visíveis no F3
   renderer.clear(); renderer.render(scene, camera); renderer.clearDepth();
   if (!G.ui.screen || G.ui.screen === 'pause') renderer.render(P.viewmodel.scene, P.viewmodel.camera);
   G.ui.updateHUD(dt);
@@ -211,4 +214,5 @@ function menu() {
 }
 menu();
 addEventListener('beforeunload', () => { if (G.started) G.save(); });
+G.B = B; // ids de blocos (consola / testes)
 window.G = G;

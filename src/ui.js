@@ -109,7 +109,7 @@ export class UI {
     this.bannerT -= dt;
     if (this.bannerT <= 0 && this.bannerQ.length) { const [a, b] = this.bannerQ.shift(); const e = $('#banner'); e.innerHTML = `<div class="b1">${a}</div><div class="b2">${b}</div>`; e.classList.remove('show'); void e.offsetWidth; e.classList.add('show'); this.bannerT = 3.2; }
     if (Math.random() < dt * 2) { this.refreshSpell(); this.refreshBuffs(); }
-    if (!$('#debug').classList.contains('hidden')) $('#debug').textContent = `XYZ ${p.pos.x.toFixed(1)} ${p.pos.y.toFixed(1)} ${p.pos.z.toFixed(1)}  chunks ${G.world.chunks.size}  mobs ${G.entities.mobs.length}  fps ${G.fps | 0}  seed ${G.world.seed}`;
+    if (!$('#debug').classList.contains('hidden')) { const ri = G.renderer.info.render, rm = G.renderer.info.memory; $('#debug').textContent = `XYZ ${p.pos.x.toFixed(1)} ${p.pos.y.toFixed(1)} ${p.pos.z.toFixed(1)}  mobs ${G.entities.mobs.length}  fps ${G.fps | 0}  seed ${G.world.seed}\n${G.world.debugInfo()}\ndraw calls ${ri.calls}  triângulos ${ri.triangles}  geometrias GPU ${rm.geometries}  texturas ${rm.textures}`; }
   }
   showTarget(m) { this.target = m; this.targetT = m ? 5 : 0; }
   notify(text, color = '#e8e0d0') {
@@ -495,11 +495,12 @@ export class UI {
   drawMap() {
     const c = $('#mapCanvas'); if (!c) return; const ctx = c.getContext('2d'); const p = G.player; const z = this.mapZoom;
     ctx.fillStyle = '#14110d'; ctx.fillRect(0, 0, c.width, c.height); ctx.imageSmoothingEnabled = false;
-    const cx = c.width / 2, cy = c.height / 2; const tmp = this.mapTmp || (this.mapTmp = document.createElement('canvas')); tmp.width = tmp.height = 16; const tctx = tmp.getContext('2d');
+    const cx = c.width / 2, cy = c.height / 2; const tmp = this.mapTmp || (this.mapTmp = document.createElement('canvas')); const tctx = tmp.getContext('2d');
     for (const e of G.world.explored.values()) {
-      const sx = cx + (e.cx * 16 - p.pos.x) * z, sy = cy + (e.cz * 16 - p.pos.z) * z;
-      if (sx < -16 * z || sy < -16 * z || sx > c.width || sy > c.height) continue;
-      tctx.putImageData(e.img, 0, 0); ctx.drawImage(tmp, Math.floor(sx), Math.floor(sy), Math.ceil(16 * z), Math.ceil(16 * z));
+      const n = e.size; if (tmp.width !== n) tmp.width = tmp.height = n;
+      const sx = cx + (e.cx * n - p.pos.x) * z, sy = cy + (e.cz * n - p.pos.z) * z;
+      if (sx < -n * z || sy < -n * z || sx > c.width || sy > c.height) continue;
+      tctx.putImageData(e.img, 0, 0); ctx.drawImage(tmp, Math.floor(sx), Math.floor(sy), Math.ceil(n * z), Math.ceil(n * z));
     }
     const mark = (x, y, txt, col, label) => { const sx = cx + (x - p.pos.x) * z, sy = cy + (y - p.pos.z) * z; ctx.fillStyle = col; ctx.font = 'bold 16px Georgia'; ctx.textAlign = 'center'; ctx.fillText(txt, sx, sy + 5); if (label) { ctx.font = '11px Georgia'; ctx.fillStyle = '#f0e6d0'; ctx.fillText(label, sx, sy + 18); } };
     mark(0, 0, '⌂', '#ffe0a0', 'Hearthvale');
@@ -552,6 +553,7 @@ export class UI {
       <button id="pResume">Voltar ao jogo</button><button id="pSave">Salvar jogo</button>
       <div class="settings">
         <label>Distância de renderização <input type="range" id="sRd" min="2" max="12" value="${S.renderDist}"><span>${S.renderDist}</span></label>
+        <label>Tamanho do chunk <select id="sChunk">${[16, 32].map((v) => `<option value="${v}" ${S.chunkSize === v ? 'selected' : ''}>${v}×${v}</option>`).join('')}</select><span class="dim small">ao recarregar</span></label>
         <label>Campo de visão <input type="range" id="sFov" min="55" max="105" value="${S.fov}"><span>${S.fov}</span></label>
         <label>Sensibilidade <input type="range" id="sSens" min="0.2" max="3" step="0.1" value="${S.sens}"><span>${S.sens}</span></label>
         <label>Volume <input type="range" id="sVol" min="0" max="1" step="0.05" value="${S.volume}"><span>${S.volume}</span></label>
@@ -564,6 +566,7 @@ export class UI {
     $('#pSave').onclick = () => { G.save(); this.notify('Jogo salvo.', '#a0e0a0'); };
     $('#pQuit').onclick = () => { G.save(); location.reload(); };
     const bind = (id, key, num) => { const i = $(id); i.oninput = () => { S[key] = num ? +i.value : i.checked; if (i.nextElementSibling) i.nextElementSibling.textContent = i.value; G.applySettings(); }; };
+    $('#sChunk').onchange = (e) => { S.chunkSize = +e.target.value; G.applySettings(); this.notify(`Chunks de ${S.chunkSize} serão usados ao recarregar o mundo (o progresso é convertido).`, '#c0d0ff'); };
     bind('#sRd', 'renderDist', 1); bind('#sFov', 'fov', 1); bind('#sSens', 'sens', 1); bind('#sVol', 'volume', 1); bind('#sMus', 'music', 0); bind('#sSfx', 'sfx', 0);
   }
 }
